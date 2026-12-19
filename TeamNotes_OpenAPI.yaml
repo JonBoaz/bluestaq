@@ -1,0 +1,1238 @@
+openapi: 3.0.3
+info:
+  title: TeamNotes API
+  version: 0.1.0
+  description: TeamNotes HTTP JSON API backed by eight SQL Server stored procedures.
+    Business data endpoints require a development bearer token mapped to an existing
+    User.Id; the actor ID is derived server-side. All identifiers are positive BIGINT/int64
+    values, timestamps are UTC RFC 3339, and a request body is limited to 1 MiB. No
+    audit functionality.
+servers:
+- url: /
+  description: Same origin as the hosted Swagger UI
+- url: http://127.0.0.1:3000
+  description: Default local development server
+security:
+- bearerAuth: []
+paths:
+  /health:
+    get:
+      operationId: health
+      summary: Liveness
+      security: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              example:
+                status: ok
+      tags:
+      - Health
+      description: Returns process liveness; does not check database readiness.
+  /api/channels:
+    get:
+      operationId: GetChannelsByUserId
+      summary: List accessible channels
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ChannelSummary'
+              example:
+              - &id001
+                channelId: 10
+                channelName: Engineering
+                timestamp: '2026-12-19T16:00:00.123Z'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: unauthorized
+                  message: A valid bearer token is required.
+          headers:
+            WWW-Authenticate:
+              description: Bearer authentication challenge.
+              schema:
+                type: string
+              example: Bearer
+        '500':
+          description: Internal database error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: database_error
+                  message: Database operation failed.
+        '503':
+          description: Database unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: database_unavailable
+                  message: Database temporarily unavailable.
+      tags:
+      - Channels
+      description: Calls dbo.GetChannelsByUserId with authenticated UserId. Lists
+        channels where the caller has ChannelUser membership, oldest creation timestamp
+        first. Returns [] when none are accessible.
+    post:
+      operationId: CreateChannel
+      summary: Create channel and add creator as member
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Channel'
+              example: &id002
+                channelId: 10
+                channelName: Engineering
+                timestamp: '2026-12-19T16:00:00.123Z'
+                createdByUserId: 1
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: bad_request
+                  message: Channel name must contain 1 to 255 UTF-16 code units.
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: unauthorized
+                  message: A valid bearer token is required.
+          headers:
+            WWW-Authenticate:
+              description: Bearer authentication challenge.
+              schema:
+                type: string
+              example: Bearer
+        '409':
+          description: Duplicate membership or referential integrity conflict.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: constraint_conflict
+                  message: A referenced record does not exist or a database constraint
+                    prevents this operation.
+        '413':
+          description: Request body exceeds 1 MiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: invalid_json
+                  message: Invalid or missing JSON request body.
+        '415':
+          description: Expected application/json content type.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: invalid_json
+                  message: Invalid or missing JSON request body.
+        '422':
+          description: JSON body has missing, unknown, or incorrectly typed fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: invalid_json
+                  message: Invalid or missing JSON request body.
+        '500':
+          description: Internal database error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: database_error
+                  message: Database operation failed.
+        '503':
+          description: Database unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: database_unavailable
+                  message: Database temporarily unavailable.
+        '404':
+          description: Authenticated user does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: user_not_found
+                  message: User does not exist.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChannelNameRequest'
+            example:
+              channelName: Engineering
+        description: 'Required JSON body. Unknown fields are rejected. Content-Type:
+          application/json.'
+      tags:
+      - Channels
+      description: Calls dbo.CreateChannel with authenticated UserId and channelName.
+        Atomically creates the Channel and grants its creator membership. Duplicate
+        channel names are permitted.
+  /api/channels/{channel_id}:
+    patch:
+      operationId: UpdateChannelName
+      summary: Rename a channel (creator only)
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Channel'
+              example:
+                channelId: 10
+                channelName: Development
+                timestamp: '2026-12-19T16:00:00.123Z'
+                createdByUserId: 1
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: bad_request
+                  message: Channel name must contain 1 to 255 UTF-16 code units.
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: unauthorized
+                  message: A valid bearer token is required.
+          headers:
+            WWW-Authenticate:
+              description: Bearer authentication challenge.
+              schema:
+                type: string
+              example: Bearer
+        '403':
+          description: Caller lacks the required permission, or resource does not
+            exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: forbidden
+                  message: The requested resource does not exist or you are not authorized.
+        '409':
+          description: Duplicate membership or referential integrity conflict.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: constraint_conflict
+                  message: A referenced record does not exist or a database constraint
+                    prevents this operation.
+        '413':
+          description: Request body exceeds 1 MiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: invalid_json
+                  message: Invalid or missing JSON request body.
+        '415':
+          description: Expected application/json content type.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: invalid_json
+                  message: Invalid or missing JSON request body.
+        '422':
+          description: JSON body has missing, unknown, or incorrectly typed fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: invalid_json
+                  message: Invalid or missing JSON request body.
+        '500':
+          description: Internal database error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: database_error
+                  message: Database operation failed.
+        '503':
+          description: Database unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: database_unavailable
+                  message: Database temporarily unavailable.
+      parameters:
+      - name: channel_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9223372036854775807
+        description: Existing Channel.Id.
+        example: 10
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChannelNameRequest'
+            example:
+              channelName: Development
+        description: 'Required JSON body. Unknown fields are rejected. Content-Type:
+          application/json.'
+      tags:
+      - Channels
+      description: Calls dbo.UpdateChannelName with channel_id, authenticated UserId,
+        and channelName. Only the original creator may rename a channel. The original
+        creation timestamp is preserved.
+  /api/channels/{channel_id}/notes:
+    get:
+      operationId: GetChannelNotesByUserId
+      summary: List accessible channel notes
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ListedNote'
+              examples:
+                AccessibleNotes:
+                  summary: Accessible notes
+                  value:
+                  - &id004
+                    channelId: 10
+                    noteId: 101
+                    createdByUserId: 1
+                    message: Database implementation complete.
+                    timestamp: '2026-12-19T16:01:00.456Z'
+                    channelName: Engineering
+                NoAccessibleNotes:
+                  summary: None accessible
+                  value: []
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: bad_request
+                  message: IDs must be positive integers.
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: unauthorized
+                  message: A valid bearer token is required.
+          headers:
+            WWW-Authenticate:
+              description: Bearer authentication challenge.
+              schema:
+                type: string
+              example: Bearer
+        '500':
+          description: Internal database error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: database_error
+                  message: Database operation failed.
+        '503':
+          description: Database unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: database_unavailable
+                  message: Database temporarily unavailable.
+      description: Calls dbo.GetChannelNotesByUserId with authenticated UserId and
+        channel_id. Orders notes by timestamp then NoteId ascending. An inaccessible,
+        nonexistent, or empty channel returns HTTP 200 with []. This preserves the
+        stored procedure contract.
+      parameters:
+      - name: channel_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9223372036854775807
+        description: Existing Channel.Id.
+        example: 10
+      tags:
+      - Notes
+    post:
+      operationId: CreateChannelNote
+      summary: Create note as a channel member
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+              example: &id003
+                channelId: 10
+                noteId: 101
+                createdByUserId: 1
+                message: Database implementation complete.
+                timestamp: '2026-12-19T16:01:00.456Z'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: bad_request
+                  message: IDs must be positive integers.
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: unauthorized
+                  message: A valid bearer token is required.
+          headers:
+            WWW-Authenticate:
+              description: Bearer authentication challenge.
+              schema:
+                type: string
+              example: Bearer
+        '403':
+          description: Caller lacks the required permission, or resource does not
+            exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: forbidden
+                  message: The requested resource does not exist or you are not authorized.
+        '409':
+          description: Duplicate membership or referential integrity conflict.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: constraint_conflict
+                  message: A referenced record does not exist or a database constraint
+                    prevents this operation.
+        '413':
+          description: Request body exceeds 1 MiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: invalid_json
+                  message: Invalid or missing JSON request body.
+        '415':
+          description: Expected application/json content type.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: invalid_json
+                  message: Invalid or missing JSON request body.
+        '422':
+          description: JSON body has missing, unknown, or incorrectly typed fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: invalid_json
+                  message: Invalid or missing JSON request body.
+        '500':
+          description: Internal database error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: database_error
+                  message: Database operation failed.
+        '503':
+          description: Database unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: database_unavailable
+                  message: Database temporarily unavailable.
+      parameters:
+      - name: channel_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9223372036854775807
+        description: Existing Channel.Id.
+        example: 10
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NoteRequest'
+            example:
+              message: Database implementation complete.
+        description: 'Required JSON body. Unknown fields are rejected. Content-Type:
+          application/json.'
+      tags:
+      - Notes
+      description: Calls dbo.CreateChannelNote with channel_id, authenticated UserId
+        and message. The actor must be a member. The Note insert and ChannelNote association
+        commit atomically in SQL Server.
+  /api/channels/{channel_id}/notes/{note_id}:
+    patch:
+      operationId: UpdateChannelNote
+      summary: Update note as its creator and current channel member
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+              example:
+                channelId: 10
+                noteId: 101
+                createdByUserId: 1
+                message: Testing complete.
+                timestamp: '2026-12-19T16:05:00.123Z'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: bad_request
+                  message: IDs must be positive integers.
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: unauthorized
+                  message: A valid bearer token is required.
+          headers:
+            WWW-Authenticate:
+              description: Bearer authentication challenge.
+              schema:
+                type: string
+              example: Bearer
+        '403':
+          description: Caller lacks the required permission, or resource does not
+            exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: forbidden
+                  message: The requested resource does not exist or you are not authorized.
+        '409':
+          description: Duplicate membership or referential integrity conflict.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: constraint_conflict
+                  message: A referenced record does not exist or a database constraint
+                    prevents this operation.
+        '413':
+          description: Request body exceeds 1 MiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: invalid_json
+                  message: Invalid or missing JSON request body.
+        '415':
+          description: Expected application/json content type.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: invalid_json
+                  message: Invalid or missing JSON request body.
+        '422':
+          description: JSON body has missing, unknown, or incorrectly typed fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: invalid_json
+                  message: Invalid or missing JSON request body.
+        '500':
+          description: Internal database error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: database_error
+                  message: Database operation failed.
+        '503':
+          description: Database unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: database_unavailable
+                  message: Database temporarily unavailable.
+      parameters:
+      - name: channel_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9223372036854775807
+        description: Existing Channel.Id.
+        example: 10
+      - name: note_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9223372036854775807
+        description: Existing Note.Id.
+        example: 101
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NoteRequest'
+            example:
+              message: Testing complete.
+        description: 'Required JSON body. Unknown fields are rejected. Content-Type:
+          application/json.'
+      tags:
+      - Notes
+      description: Calls dbo.UpdateChannelNote with channel_id, note_id, authenticated
+        UserId and message. The actor must be both the original author and a current
+        member. Updates note timestamp in UTC. A note shared between channels is updated
+        for all associations.
+  /api/channels/{channel_id}/users:
+    post:
+      operationId: AddUserToChannel
+      summary: Add a single member (channel owner only)
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MembershipCreated'
+              example:
+                channelUserId: 25
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: bad_request
+                  message: IDs must be positive integers.
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: unauthorized
+                  message: A valid bearer token is required.
+          headers:
+            WWW-Authenticate:
+              description: Bearer authentication challenge.
+              schema:
+                type: string
+              example: Bearer
+        '403':
+          description: Caller lacks the required permission, or resource does not
+            exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: forbidden
+                  message: The requested resource does not exist or you are not authorized.
+        '409':
+          description: Duplicate membership or referential integrity conflict.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: duplicate_member
+                  message: User already belongs to the channel.
+        '413':
+          description: Request body exceeds 1 MiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: invalid_json
+                  message: Invalid or missing JSON request body.
+        '415':
+          description: Expected application/json content type.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: invalid_json
+                  message: Invalid or missing JSON request body.
+        '422':
+          description: JSON body has missing, unknown, or incorrectly typed fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: invalid_json
+                  message: Invalid or missing JSON request body.
+        '500':
+          description: Internal database error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: database_error
+                  message: Database operation failed.
+        '503':
+          description: Database unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: database_unavailable
+                  message: Database temporarily unavailable.
+      parameters:
+      - name: channel_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9223372036854775807
+        description: Existing Channel.Id.
+        example: 10
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemberRequest'
+            example:
+              userId: 2
+        description: 'Required JSON body. Unknown fields are rejected. Content-Type:
+          application/json.'
+      tags:
+      - Membership
+      description: Checks authenticated caller owns the channel, then calls dbo.AddUserToChannel
+        using channel_id and the target userId. The target user must exist and must
+        not already belong to the channel.
+  /api/channels/{channel_id}/users/{user_id}:
+    delete:
+      operationId: RemoveUserFromChannel
+      summary: Remove a single member (channel owner only)
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MembershipRemoved'
+              examples:
+                Removed:
+                  value:
+                    rowsDeleted: 1
+                AlreadyAbsent:
+                  value:
+                    rowsDeleted: 0
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: bad_request
+                  message: IDs must be positive integers.
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: unauthorized
+                  message: A valid bearer token is required.
+          headers:
+            WWW-Authenticate:
+              description: Bearer authentication challenge.
+              schema:
+                type: string
+              example: Bearer
+        '403':
+          description: Caller lacks the required permission, or resource does not
+            exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: forbidden
+                  message: The requested resource does not exist or you are not authorized.
+        '409':
+          description: Duplicate membership or referential integrity conflict.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: constraint_conflict
+                  message: A referenced record does not exist or a database constraint
+                    prevents this operation.
+        '500':
+          description: Internal database error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: database_error
+                  message: Database operation failed.
+        '503':
+          description: Database unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: database_unavailable
+                  message: Database temporarily unavailable.
+      parameters:
+      - name: channel_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9223372036854775807
+        description: Existing Channel.Id.
+        example: 10
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9223372036854775807
+        description: Target User.Id to remove, not the acting user.
+        example: 2
+      tags:
+      - Membership
+      description: Checks authenticated caller owns the channel, then calls dbo.RemoveUserFromChannel
+        with channel_id and target user_id. Removing a nonexistent membership returns
+        rowsDeleted=0; removing the creator is permitted by the underlying design.
+        Notes and user accounts are preserved.
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: 'Enter the configured 64-character hexadecimal development token
+        (without the Bearer prefix). Swagger UI sends Authorization: Bearer <token>.
+        The API resolves the acting UserId; never pass an actor userId in the JSON
+        body. This is not a JWT.'
+  schemas:
+    ChannelSummary:
+      type: object
+      required:
+      - channelId
+      - channelName
+      - timestamp
+      properties:
+        channelId:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9223372036854775807
+        channelName:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+          description: UTC datetime serialized as RFC 3339.
+      additionalProperties: false
+      description: Channel visible to a current member. Timestamp is channel creation
+        time.
+      example: *id001
+    Channel:
+      type: object
+      required:
+      - channelId
+      - channelName
+      - timestamp
+      - createdByUserId
+      properties:
+        channelId:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9223372036854775807
+        channelName:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+          description: UTC datetime serialized as RFC 3339.
+        createdByUserId:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9223372036854775807
+      additionalProperties: false
+      description: Channel returned by create/rename. Timestamp remains the original
+        channel creation time.
+      example: *id002
+    Note:
+      type: object
+      required:
+      - channelId
+      - noteId
+      - createdByUserId
+      - message
+      - timestamp
+      properties:
+        channelId:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9223372036854775807
+        noteId:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9223372036854775807
+        createdByUserId:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9223372036854775807
+        message:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+          description: UTC datetime serialized as RFC 3339.
+      additionalProperties: false
+      description: Created or updated note; timestamp is creation time or the most
+        recent edit.
+      example: *id003
+    ListedNote:
+      type: object
+      required:
+      - channelId
+      - noteId
+      - createdByUserId
+      - message
+      - timestamp
+      - channelName
+      properties:
+        channelId:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9223372036854775807
+        noteId:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9223372036854775807
+        createdByUserId:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9223372036854775807
+        message:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+          description: UTC datetime serialized as RFC 3339.
+        channelName:
+          type: string
+      additionalProperties: false
+      description: A note associated with the requested channel, including the channel
+        name.
+      example: *id004
+    MembershipCreated:
+      type: object
+      required:
+      - channelUserId
+      properties:
+        channelUserId:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9223372036854775807
+      additionalProperties: false
+      description: Identifier of the newly inserted ChannelUser record.
+      example:
+        channelUserId: 25
+    MembershipRemoved:
+      type: object
+      required:
+      - rowsDeleted
+      properties:
+        rowsDeleted:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 1
+      additionalProperties: false
+      description: 'Count of deleted ChannelUser records: 1 if removed, 0 if already
+        absent.'
+      example:
+        rowsDeleted: 1
+    ChannelNameRequest:
+      type: object
+      required:
+      - channelName
+      properties:
+        channelName:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: Trimmed channel name, nonempty and no more than 255 UTF-16
+            code units (SQL Server NVARCHAR(255)).
+      additionalProperties: false
+      description: Only the channel name; the caller identity is supplied by authentication.
+      example:
+        channelName: Engineering
+    NoteRequest:
+      type: object
+      required:
+      - message
+      properties:
+        message:
+          type: string
+          description: Note message (Unicode). The whole JSON request must be at most
+            1 MiB.
+      additionalProperties: false
+      description: Only the message text. Empty strings are permitted; null is not.
+      example:
+        message: Database implementation complete.
+    MemberRequest:
+      type: object
+      required:
+      - userId
+      properties:
+        userId:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9223372036854775807
+          description: Existing User.Id to add as a member.
+      additionalProperties: false
+      description: Target user ID to add. This is not the acting user ID.
+      example:
+        userId: 2
+    ErrorResponse:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          - message
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+          additionalProperties: false
+      additionalProperties: false
+      description: Consistent API error envelope.
+      example:
+        error:
+          code: forbidden
+          message: The requested resource does not exist or you are not authorized.
+    Health:
+      type: object
+      required:
+      - status
+      properties:
+        status:
+          type: string
+          enum:
+          - ok
+      additionalProperties: false
+      description: Process liveness only, not SQL Server readiness.
+      example:
+        status: ok
+tags:
+- name: Channels
+  description: List, create and rename channels.
+- name: Membership
+  description: Manage channel members (channel creator only).
+- name: Notes
+  description: Read, create and update channel notes.
+- name: Health
+  description: Process liveness.
